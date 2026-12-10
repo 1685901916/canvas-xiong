@@ -278,6 +278,7 @@ function selectProject(pid){
     if(pid === currentProjectId && !trashPanel.classList.contains('active')) return;
     currentProjectId = pid;
     rememberProjectId(pid);
+    postCanvasListRoute();
     closeTrashView();
     renderProjects();
     renderBoard();
@@ -1253,6 +1254,10 @@ window.addEventListener('message', event => {
     if(!lastId) return;
     window.location.replace(`/static/canvas.html?id=${encodeURIComponent(lastId)}`);
 })();
+function postCanvasListRoute(){
+    try { if(window.parent !== window) window.parent.postMessage({ type:'canvas-route', project:currentProjectId || 'default' }, location.origin); } catch(e){}
+}
+postCanvasListRoute();
 window.StudioI18n?.apply?.();
 applyViewport();
 loadAll();

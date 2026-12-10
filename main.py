@@ -23660,6 +23660,18 @@ def run_workflow(name: str, payload: WorkflowRunRequest):
     )
     return generate(req)
 
+# 画布网址：127.0.0.1:3001/项目名/画布名（或直接 /画布名）。
+# 必须放在所有路由最后：前面没匹配上的页面路径都交给首页，由首页按名字找到画布再打开。
+CANVAS_ROUTE_RESERVED = {"api", "static", "assets", "output", "ws", "docs", "redoc", "openapi.json", "favicon.ico"}
+
+@app.get("/{route_path:path}", include_in_schema=False)
+async def canvas_route_page(route_path: str):
+    first = (route_path or "").strip("/").split("/", 1)[0]
+    if not first or first in CANVAS_ROUTE_RESERVED:
+        raise HTTPException(status_code=404, detail="Not Found")
+    return static_html_response("index.html")
+
+
 if __name__ == "__main__":
     import uvicorn
     # 关闭服务端协议级 WebSocket ping：部分客户端（如 PS UXP 面板）不会自动回 pong，
