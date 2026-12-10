@@ -1919,6 +1919,7 @@
             if (id === 'canvas' && target.src) {
                 try { target.contentWindow?.postMessage({ type: 'canvas-focus' }, '*'); } catch(e) {}
             }
+            try { CanvasRoute.onSwitch(id); } catch(e) {}
             resetStudioRootScroll();
         }
 
@@ -1941,8 +1942,97 @@
             studioApiChannel.onmessage = event => forwardStudioApiChange(event.data);
         } catch(e) {}
 
-        function restoreActivePage() {
+
+        // ===== 画布网址：/项目名/画布名 =====
+        // 画布在 iframe 里打开，外层地址栏原本永远是 3001；这里按画布页发来的消息改地址栏，
+        // 打开 /项目名/画布名、/项目名、/画布名 时按名字找到画布直接打开。
+        const CanvasRoute = (() => {
+            let projectsCache = null;
+            let canvasPath = '';
+            const enc = s => encodeURIComponent(String(s || '').trim().replace(/\//g, '／'));
+            async function getProjects(force) {
+                if (!projectsCache || force) {
+                    try { projectsCache = (await (await fetch('/api/projects')).json()).projects || []; } catch (e) { projectsCache = projectsCache || []; }
+                }
+                return projectsCache;
+            }
+            async function projectName(pid) {
+                let p = (await getProjects()).find(x => x.id === pid);
+                if (!p) p = (await getProjects(true)).find(x => x.id === pid);
+                return p ? p.name : (pid || 'default');
+            }
+            function setPath(path, push) {
+                canvasPath = path;
+                const active = document.querySelector('iframe.active');
+                if (!active || active.id !== 'frame-canvas') return;
+                if (decodeURI(location.pathname) === decodeURI(path)) return;
+                history[push ? 'pushState' : 'replaceState']({ canvasRoute: path }, '', path);
+            }
+            async function onMessage(d) {
+                if (!d || d.type !== 'canvas-route') return;
+                const pname = await projectName(d.project || 'default');
+                const path = d.id ? `/${enc(pname)}/${enc(d.title || d.id)}` : `/${enc(pname)}`;
+                setPath(path, true);
+            }
+            function parts() {
+                return location.pathname.split('/').filter(Boolean).map(s => { try { return decodeURIComponent(s); } catch (e) { return s; } });
+            }
+            function canvasUrl(c) {
+                const page = c.kind === 'smart' ? 'smart-canvas.html' : 'canvas.html';
+                return `/static/${page}?id=${encodeURIComponent(c.id)}&project=${encodeURIComponent(c.project || 'default')}`;
+            }
+            async function resolve() {
+                const ps = parts();
+                if (!ps.length) return null;
+                const projects = await getProjects(true);
+                let list = [];
+                try { list = (await (await fetch('/api/canvases')).json()).canvases || []; } catch (e) {}
+                const newest = arr => arr.sort((a, b) => (b.updated_at || 0) - (a.updated_at || 0))[0];
+                const byName = (pool, name) => pool.find(c => c.id === name) || newest(pool.filter(c => (c.title || '') === name));
+                const proj = projects.find(p => p.name === ps[0] || p.id === ps[0]);
+                if (proj && ps.length >= 2) {
+                    const c = byName(list.filter(c => (c.project || 'default') === proj.id), ps[1]);
+                    if (c) return canvasUrl(c);
+                }
+                if (proj) {
+                    try { localStorage.removeItem('canvasLastOpenedId'); } catch (e) {}
+                    return `/static/canvas-list.html?project=${encodeURIComponent(proj.id)}`;
+                }
+                const c = byName(list, ps[ps.length - 1]);
+                return c ? canvasUrl(c) : null;
+            }
+            async function openFromPath() {
+                const url = await resolve();
+                if (!url) return false;
+                const frame = document.getElementById('frame-canvas');
+                frame.dataset.src = url;
+                if (frame.src) frame.src = url;
+                const trigger = document.querySelector(`[onclick*="'canvas'"],[onclick*='"canvas"']`);
+                switchUI(trigger, 'canvas');
+                return true;
+            }
+            window.addEventListener('message', event => {
+                if (event.origin && event.origin !== location.origin) return;
+                onMessage(event.data);
+            });
+            window.addEventListener('popstate', () => { openFromPath(); });
+            return {
+                openFromPath,
+                onSwitch(id) {
+                    if (id === 'canvas') { if (canvasPath) history.replaceState({ canvasRoute: canvasPath }, '', canvasPath); }
+                    else if (location.pathname !== '/') history.replaceState({}, '', '/');
+                },
+            };
+        })();
+
+        async function restoreActivePage() {
             restoreSidebarPinned();
+            if (location.pathname !== '/' && await CanvasRoute.openFromPath().catch(() => false)) {
+                restoreLocalNav('canvas');
+                restoreSidebarSettings('canvas');
+                document.documentElement.classList.remove('studio-route-booting');
+                return;
+            }
             const id = PAGE_IDS.includes(localStorage.getItem(ACTIVE_PAGE_KEY)) ? localStorage.getItem(ACTIVE_PAGE_KEY) : DEFAULT_PAGE_ID;
             restoreLocalNav(id);
             restoreSidebarSettings(id);

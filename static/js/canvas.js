@@ -3202,6 +3202,7 @@ async function openCanvas(id){
         resetCascadeRuntimeState();
         canvas = data.canvas;
         rememberCanvasListProject(canvas.project || 'default');
+        try { if(window.parent !== window) window.parent.postMessage({ type:'canvas-route', id:canvas.id, title:canvas.title || '', project:canvas.project || 'default' }, location.origin); } catch(e){}
         rememberLastOpenedCanvas(canvas.id);
         const touched = await touchCanvasOpened(canvas.id);
         if(touched?.updated_at) canvas.updated_at = Number(touched.updated_at);
