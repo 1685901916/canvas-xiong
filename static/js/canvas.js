@@ -306,6 +306,9 @@ const outputCompareSlider = document.getElementById('outputCompareSlider');
 const outputResolution = document.getElementById('outputResolution');
 const outputDownloadBtn = document.getElementById('outputDownloadBtn');
 const outputDownloadAllBtn = document.getElementById('outputDownloadAllBtn');
+const outputNavPrev = document.getElementById('outputNavPrev');
+const outputNavNext = document.getElementById('outputNavNext');
+const outputNavCounter = document.getElementById('outputNavCounter');
 const outputLightboxVideo = document.getElementById('outputLightboxVideo');
 const outputVideoCaptureWrap = document.getElementById('outputVideoCaptureWrap');
 const outputVideoCaptureBtn = document.getElementById('outputVideoCaptureBtn');
@@ -6291,6 +6294,7 @@ function setImageEditMode(mode, userTouched=false){
     syncEditDrawingHistoryButtons();
     syncBrushToolButtons();
     syncTextToolState(true);
+    syncImageEditorNav();
     refreshIcons();
 }
 function editDrawSnapshot(){
@@ -7154,6 +7158,7 @@ function closeImageEditor(){
         textCanvas.style.left = '';
         textCanvas.style.top = '';
     }
+    syncImageEditorNav();
 }
 function clampCrop(){
     if(!cropState) return;
@@ -17289,43 +17294,292 @@ function markOutputViewed(out, url){
         scheduleSave();
     }
 }
-function outputLightboxItems(out=null){
-    const normalize = (item, sourceOut=null) => {
-        const url = outputUrlValue(item);
-        if(!url || mediaKindForOutputItem(item) !== 'image') return null;
-        return {url, outId:sourceOut?.id || ''};
-    };
-    const sourceOut = out?.id ? nodes.find(n => n.id === out.id) || out : null;
-    if(sourceOut){
-        if(sourceOut.type === 'group') return groupImageItems(sourceOut).map(item => normalize(item, sourceOut)).filter(Boolean);
-        if(sourceOut.type === 'image' && sourceOut.url) return [normalize({url:sourceOut.url, kind:mediaKindForNode(sourceOut)}, sourceOut)].filter(Boolean);
-        return (sourceOut.images || []).map(item => normalize(item, sourceOut)).filter(Boolean);
-    }
-    const outputNodeItems = nodes
-        .filter(n => n.type === 'output')
-        .flatMap(n => (n.images || []).map(item => normalize(item, n)).filter(Boolean));
-    if(outputNodeItems.length) return outputNodeItems;
-    return (canvas?.logs || [])
-        .flatMap(log => (log.outputs || []).map(url => normalize(url, null)).filter(Boolean));
+// —— 看大图里切换上一张 / 下一张（左右按钮、键盘左右方向键）——
+// 从哪里点开，就在哪一串里切，图片和视频都算：
+//   分组里的图：同组的图片和视频，按画面上的阅读顺序（先上后下，同一行从左到右）。
+//     组的 items 记的是加进组的先后，和摆放位置经常对不上，所以不用它排。
+//   不在分组里的图：画布上所有不在分组里的图片和视频。先把挨在一起的分成一堆，
+//     堆与堆之间、堆里面都按阅读顺序，所以下一张总是旁边那张，不会在两片之间来回跳。
+//   生成结果节点：按结果格子的顺序；时间参考表：总览图 + 各帧；运行日志：日志里显示的输出。
+// 到头了从另一头接着走。
+let outputLightboxNav = null;               // {scope, groupId, outId, showGroupDownload, url, nodeId, index}
+const OUTPUT_NAV_NEIGHBOR_GAP = 480;         // 两张不在分组里的图，边到边不超过这么远（画布坐标）就算挨着
+const OUTPUT_NAV_SIDE_RESERVE = 70;          // 左右按钮占的宽度，画面框让开这么多，按钮不压在图上
+let outputNavPreloads = [];
+function outputNavMediaNode(n){
+    if(n?.type !== 'image' || !n.url || isMissingAssetUrl(n.url)) return false;
+    const kind = mediaKindForNode(n);
+    return kind === 'image' || kind === 'video';
 }
-function openGroupLightbox(groupId, index=0){
+function outputNavReadingOrder(entries){
+    const sorted = entries.slice().sort((a, b) => (a.rect.y - b.rect.y) || (a.rect.x - b.rect.x));
+    const rows = [];
+    for(const entry of sorted){
+        const row = rows[rows.length - 1];
+        // 中线落在这一行第一张的上下范围里，就算同一行
+        if(row && entry.rect.y + entry.rect.h / 2 < row.bottom) row.items.push(entry);
+        else rows.push({bottom:entry.rect.y + Math.max(entry.rect.h, 40), items:[entry]});
+    }
+    return rows.flatMap(row => row.items.sort((a, b) => a.rect.x - b.rect.x));
+}
+function outputNavRectGap(a, b){
+    const dx = Math.max(0, Math.max(a.x, b.x) - Math.min(a.x + a.w, b.x + b.w));
+    const dy = Math.max(0, Math.max(a.y, b.y) - Math.min(a.y + a.h, b.y + b.h));
+    return Math.max(dx, dy);
+}
+function outputNavGroupOf(nodeId){
+    return nodes.find(g => g.type === 'group' && (g.items || []).includes(nodeId)) || null;
+}
+function outputNavGroupNodes(group, elById=nodeElementsById()){
+    const ids = new Set(group?.items || []);
+    const entries = nodes.filter(n => ids.has(n.id) && outputNavMediaNode(n)).map(n => ({node:n, rect:estimatedNodeRect(n, elById)}));
+    return outputNavReadingOrder(entries).map(entry => entry.node);
+}
+function outputNavLooseNodes(elById=nodeElementsById()){
+    const grouped = new Set(nodes.filter(n => n.type === 'group').flatMap(g => g.items || []));
+    const entries = nodes.filter(n => outputNavMediaNode(n) && !grouped.has(n.id)).map(n => ({node:n, rect:estimatedNodeRect(n, elById)}));
+    const parent = entries.map((_, i) => i);
+    const root = i => { while(parent[i] !== i){ parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
+    for(let i = 0; i < entries.length; i++){
+        for(let j = i + 1; j < entries.length; j++){
+            if(outputNavRectGap(entries[i].rect, entries[j].rect) <= OUTPUT_NAV_NEIGHBOR_GAP) parent[root(i)] = root(j);
+        }
+    }
+    const piles = new Map();
+    entries.forEach((entry, i) => {
+        const key = root(i);
+        if(!piles.has(key)) piles.set(key, []);
+        piles.get(key).push(entry);
+    });
+    const pileEntries = [...piles.values()].map(members => {
+        const x = Math.min(...members.map(e => e.rect.x));
+        const y = Math.min(...members.map(e => e.rect.y));
+        const right = Math.max(...members.map(e => e.rect.x + e.rect.w));
+        const bottom = Math.max(...members.map(e => e.rect.y + e.rect.h));
+        return {members, rect:{x, y, w:right - x, h:bottom - y}};
+    });
+    return outputNavReadingOrder(pileEntries).flatMap(pile => outputNavReadingOrder(pile.members)).map(entry => entry.node);
+}
+function outputNavPlayable(item){
+    return ['image','video'].includes(mediaKindForOutputItem(item)) && !isMissingAssetUrl(outputUrlValue(item));
+}
+// 当前这一串，按切换顺序：[{url, kind, nodeId, outId}]；nodeId 只有画布上的图片节点才有（同一张图可能被复制成好几个节点）
+function outputNavItems(nav){
+    if(!nav) return [];
+    if(nav.scope === 'group' || nav.scope === 'loose'){
+        const elById = nodeElementsById();
+        const group = nav.scope === 'group' ? nodes.find(n => n.id === nav.groupId) : null;
+        const list = nav.scope === 'group' ? (group ? outputNavGroupNodes(group, elById) : []) : outputNavLooseNodes(elById);
+        return list.map(n => ({url:n.url, kind:mediaKindForNode(n), nodeId:n.id, outId:n.id}));
+    }
+    if(nav.scope === 'output'){
+        const out = nodes.find(n => n.id === nav.outId);
+        return (out?.images || []).filter(outputNavPlayable).map(item => ({url:outputUrlValue(item), kind:mediaKindForOutputItem(item), nodeId:'', outId:out.id}));
+    }
+    if(nav.scope === 'timeline'){
+        const node = nodes.find(n => n.id === nav.outId);
+        const frames = Array.isArray(node?.timelineFrames) ? node.timelineFrames : [];
+        return [node?.timelineStoryboardUrl, ...frames.map(frame => frame?.url)]
+            .filter(url => url && !isMissingAssetUrl(url))
+            .map(url => ({url:String(url), kind:'image', nodeId:'', outId:node.id}));
+    }
+    if(nav.scope === 'logs'){
+        // 和运行日志里显示的缩略图一致：每条日志前 8 个输出
+        return (canvas?.logs || [])
+            .flatMap(log => (log.outputs || []).slice(0, 8))
+            .filter(outputNavPlayable)
+            .map(item => ({url:outputUrlValue(item), kind:mediaKindForOutputItem(item), nodeId:'', outId:''}));
+    }
+    return [];
+}
+function outputNavContextFor(url, out){
+    if(!out) return {scope:'logs'};
+    const node = out.id ? nodes.find(n => n.id === out.id) || out : out;
+    if(node.type === 'group') return {scope:'group', groupId:node.id, showGroupDownload:true};
+    if(node.type === 'image'){
+        if(node.url !== url) return null;
+        const group = outputNavGroupOf(node.id);
+        return group ? {scope:'group', groupId:group.id} : {scope:'loose'};
+    }
+    if(node.type === 'output') return {scope:'output', outId:node.id};
+    if(node.type === 'timelineReference') return {scope:'timeline', outId:node.id};
+    return null;
+}
+function outputNavLocate(nav, items){
+    if(nav.nodeId){
+        const hit = items.findIndex(item => item.nodeId === nav.nodeId);
+        if(hit >= 0) return hit;
+    }
+    // 同一个地址可能出现好几次：取离上一次位置最近的那个
+    const from = Number.isInteger(nav.index) ? nav.index : -1;
+    let best = -1;
+    items.forEach((item, i) => {
+        if(item.url !== nav.url) return;
+        if(best < 0 || Math.abs(i - from) < Math.abs(best - from)) best = i;
+    });
+    return best;
+}
+function outputNavScopeLabel(scope){
+    const en = langIsEn();
+    return ({
+        group: en ? 'this group' : '本组',
+        loose: en ? 'ungrouped media on the canvas' : '画布上不在分组里的图',
+        output: en ? 'this result node' : '这个生成结果',
+        timeline: en ? 'this timeline reference' : '这张时间参考表',
+        logs: en ? 'run log' : '运行日志'
+    })[scope] || '';
+}
+function syncOutputLightboxNav(){
+    const nav = outputLightboxNav;
+    const items = nav ? outputNavItems(nav) : [];
+    const index = nav ? outputNavLocate(nav, items) : -1;
+    if(nav) nav.index = index;
+    const show = index >= 0 && items.length > 1;
+    outputLightbox?.classList.toggle('has-nav', show);
+    if(outputNavPrev) outputNavPrev.hidden = !show;
+    if(outputNavNext) outputNavNext.hidden = !show;
+    if(outputNavCounter){
+        outputNavCounter.hidden = !show;
+        outputNavCounter.textContent = show ? `${index + 1} / ${items.length}` : '';
+        outputNavCounter.title = show
+            ? (langIsEn() ? `${index + 1} of ${items.length} · ${outputNavScopeLabel(nav.scope)}` : `第 ${index + 1} 张，共 ${items.length} 张（${outputNavScopeLabel(nav.scope)}）`)
+            : '';
+    }
+    if(outputNavPrev) outputNavPrev.title = langIsEn() ? 'Previous (← ↑)' : '上一张（← ↑）';
+    if(outputNavNext) outputNavNext.title = langIsEn() ? 'Next (→ ↓)' : '下一张（→ ↓）';
+    // 先把前后两张图片拉进缓存，切过去不用干等
+    outputNavPreloads = show ? [-1, 1].map(step => items[(index + step + items.length) % items.length])
+        .filter(item => item && item.url !== nav.url && item.kind === 'image')
+        .map(item => {
+            const img = new Image();
+            img.decoding = 'async';
+            img.src = canvasDisplayMediaUrl(item.url, outputDownloadName(item.url));
+            return img;
+        }) : [];
+    return show;
+}
+function openGroupLightbox(groupId){
     const group = nodes.find(n => n.id === groupId);
-    const items = groupImageItems(group);
-    if(!items.length) return;
-    const item = items[Math.max(0, Math.min(items.length - 1, index))] || items[0];
-    openOutputLightbox(item.url, group);
+    const first = group ? outputNavGroupNodes(group)[0] : null;
+    if(!first) return;
+    openOutputLightbox(first.url, first, {scope:'group', groupId:group.id, showGroupDownload:true, url:first.url, nodeId:first.id, index:0});
 }
 function navigateOutputLightbox(direction){
-    if(!outputLightbox.classList.contains('open') || !currentOutputLightboxUrl) return false;
-    const out = currentOutputLightboxOutId ? nodes.find(n => n.id === currentOutputLightboxOutId) : null;
-    const items = outputLightboxItems(out);
-    if(items.length < 2) return false;
-    let idx = items.findIndex(item => item.url === currentOutputLightboxUrl);
-    if(idx < 0) idx = 0;
-    const next = items[(idx + direction + items.length) % items.length];
-    const nextOut = next.outId ? nodes.find(n => n.id === next.outId) : null;
-    openOutputLightbox(next.url, nextOut);
+    if(!outputLightbox.classList.contains('open') || !outputLightboxNav) return false;
+    const nav = outputLightboxNav;
+    const items = outputNavItems(nav);
+    const index = outputNavLocate(nav, items);
+    if(index < 0 || items.length < 2) return false;
+    const nextIndex = (index + direction + items.length) % items.length;
+    const next = items[nextIndex];
+    // 从「编辑图片」的预览一路切过来的：图片回到编辑器的预览里看，和双击打开时一样
+    if(nav.fromEditor && next.kind === 'image' && next.nodeId && nodes.some(n => n.id === next.nodeId)){
+        closeOutputLightbox();
+        openImageEditor(next.nodeId, 'preview');
+        return true;
+    }
+    const nextOut = next.outId ? nodes.find(n => n.id === next.outId) || null : null;
+    openOutputLightbox(next.url, nextOut, {...nav, url:next.url, nodeId:next.nodeId, index:nextIndex});
     return true;
+}
+// 双击画布上的图片打开的是「编辑图片」的预览，这里也按同一套顺序切。
+// 只在「预览」里切；裁剪、遮罩这些正在改图的模式不切，免得把没应用的改动丢掉。
+// 切到视频时换到看大图框（编辑器只能打开图片），从视频再切到图片时回到编辑器。
+function imageEditorNavState(){
+    const modal = document.getElementById('imageEditModal');
+    if(!modal?.classList.contains('open') || imageEditMode !== 'preview') return null;
+    const node = cropState?.nodeId ? nodes.find(n => n.id === cropState.nodeId) : null;
+    if(!node?.url) return null;
+    const nav = outputNavContextFor(node.url, node);
+    if(!nav) return null;
+    Object.assign(nav, {url:node.url, nodeId:node.id, index:-1, fromEditor:true});
+    const items = outputNavItems(nav);
+    const index = outputNavLocate(nav, items);
+    if(index < 0 || items.length < 2) return null;
+    return {nav, items, index};
+}
+function syncImageEditorNav(){
+    const state = imageEditorNavState();
+    const prev = document.getElementById('imageEditNavPrev');
+    const next = document.getElementById('imageEditNavNext');
+    const counter = document.getElementById('imageEditNavCounter');
+    if(prev){
+        prev.hidden = !state;
+        prev.title = langIsEn() ? 'Previous (← ↑)' : '上一张（← ↑）';
+    }
+    if(next){
+        next.hidden = !state;
+        next.title = langIsEn() ? 'Next (→ ↓)' : '下一张（→ ↓）';
+    }
+    if(counter){
+        counter.hidden = !state;
+        counter.textContent = state ? `${state.index + 1} / ${state.items.length}` : '';
+        counter.title = state
+            ? (langIsEn() ? `${state.index + 1} of ${state.items.length} · ${outputNavScopeLabel(state.nav.scope)}` : `第 ${state.index + 1} 张，共 ${state.items.length} 张（${outputNavScopeLabel(state.nav.scope)}）`)
+            : '';
+    }
+}
+function navigateImageEditor(direction){
+    const state = imageEditorNavState();
+    if(!state) return false;
+    const {nav, items, index} = state;
+    const nextIndex = (index + direction + items.length) % items.length;
+    const next = items[nextIndex];
+    const nextNode = next.nodeId ? nodes.find(n => n.id === next.nodeId) || null : null;
+    if(nextNode && next.kind === 'image'){
+        openImageEditor(nextNode.id, 'preview');
+        return true;
+    }
+    closeImageEditor();
+    openOutputLightbox(next.url, nextNode, {...nav, url:next.url, nodeId:next.nodeId, index:nextIndex});
+    return true;
+}
+function initOutputNavEvents(){
+    const shell = document.getElementById('outputLightboxShell');
+    // 点过视频自带的播放、进度条、音量以后，焦点停在浏览器的视频控件里，按键根本到不了页面：
+    // 左右键切不了、Esc 也关不掉。点完就把焦点交还给大图框，空格照样暂停 / 播放（见下面的按键处理）。
+    const keepKeyboardOnLightbox = () => {
+        if(!outputLightbox?.classList.contains('open') || document.activeElement !== outputLightboxVideo) return;
+        setTimeout(() => {
+            if(document.activeElement === outputLightboxVideo) shell?.focus({preventScroll:true});
+        }, 0);
+    };
+    ['pointerup', 'play', 'pause', 'seeked', 'volumechange'].forEach(type => outputLightboxVideo?.addEventListener(type, keepKeyboardOnLightbox));
+    // 在事件最前面（捕获阶段）接住，别的按键处理和视频控件都抢不到：
+    // 看大图、「编辑图片」的预览里，← ↑ 是上一张，→ ↓ 是下一张。
+    const NAV_KEY_STEP = {ArrowLeft:-1, ArrowUp:-1, ArrowRight:1, ArrowDown:1};
+    window.addEventListener('keydown', event => {
+        if(event.altKey || event.ctrlKey || event.metaKey) return;
+        const lightboxOpen = Boolean(outputLightbox?.classList.contains('open'));
+        if(lightboxOpen && event.key === ' ' && event.target === shell && outputLightboxVideo?.style.display === 'block'){
+            event.preventDefault();
+            if(outputLightboxVideo.paused) outputLightboxVideo.play().catch(() => {});
+            else outputLightboxVideo.pause();
+            return;
+        }
+        const step = NAV_KEY_STEP[event.key];
+        if(!step || isEditableTarget(event.target)) return;
+        // 编辑器只在「预览」里切（navigateImageEditor 自己会判断），裁剪、遮罩、画笔等模式下方向键照旧
+        const moved = lightboxOpen ? navigateOutputLightbox(step)
+            : (document.getElementById('imageEditModal')?.classList.contains('open') ? navigateImageEditor(step) : false);
+        if(moved){
+            event.preventDefault();
+            event.stopPropagation();
+        }
+    }, true);
+    const bind = (button, handler) => {
+        if(!button) return;
+        button.addEventListener('mousedown', event => event.stopPropagation());
+        button.addEventListener('click', event => {
+            event.preventDefault();
+            event.stopPropagation();
+            handler();
+        });
+    };
+    bind(outputNavPrev, () => navigateOutputLightbox(-1));
+    bind(outputNavNext, () => navigateOutputLightbox(1));
+    bind(document.getElementById('imageEditNavPrev'), () => navigateImageEditor(-1));
+    bind(document.getElementById('imageEditNavNext'), () => navigateImageEditor(1));
 }
 function createImageCardFromOutput(url, point){
     if(!ensureCanvas() || !url) return;
@@ -17904,7 +18158,8 @@ function fitOutputPreview(mediaW=0, mediaH=0){
     const {w:mw, h:mh} = outputPreviewMediaSize;
     const shell = outputPreview.parentElement;
     const panelOpen = !!outputPromptPanel?.classList.contains('open');
-    const maxW = Math.min(1280, Math.round(window.innerWidth * 0.96));
+    const navReserve = outputLightbox?.classList.contains('has-nav') ? OUTPUT_NAV_SIDE_RESERVE * 2 : 0;
+    const maxW = Math.max(220, Math.min(1280, Math.round(window.innerWidth * 0.96), window.innerWidth - navReserve));
     const ratio = mw > 0 && mh > 0 ? mw / mh : 0;
     // 在给定的可用宽高里，按素材比例算出画面框的尺寸
     const fitBox = (availW, availH) => {
@@ -17936,11 +18191,18 @@ function fitOutputPreview(mediaW=0, mediaH=0){
 window.addEventListener('resize', () => {
     if(outputLightbox?.classList.contains('open')) fitOutputPreview();
 });
-function openOutputLightbox(url, out){
+function openOutputLightbox(url, out, navContext=null){
     if(!url) return;
     resetOutputPreviewZoom();
     currentOutputLightboxOutId = out?.id || '';
     currentOutputLightboxUrl = url;
+    // navContext 只有切换上一张 / 下一张、从组标题打开时才传；其余入口按点开的东西自己判断在哪一串里切
+    outputLightboxNav = navContext || outputNavContextFor(url, out);
+    if(outputLightboxNav && !navContext){
+        outputLightboxNav.url = url;
+        outputLightboxNav.nodeId = out?.type === 'image' ? out.id : '';
+        outputLightboxNav.index = -1;
+    }
     const meta = outputMetaFor(url, out);
     markOutputViewed(out, url);
     setupOutputPromptPanel(meta);
@@ -17948,13 +18210,17 @@ function openOutputLightbox(url, out){
     currentOutputCompareUrl = outputCompareUrlFor(url, out);
     setOutputCompareMode(false);
     outputPreviewMediaSize = {w:0, h:0};
+    syncOutputLightboxNav();
     fitOutputPreview();
-    const groupDownloadItems = out?.type === 'group' ? groupImageItems(out) : [];
+    // 从组标题打开时，整组切着看也一直保留「下载全部图片」
+    const downloadGroup = out?.type === 'group' ? out
+        : (outputLightboxNav?.showGroupDownload ? nodes.find(n => n.id === outputLightboxNav.groupId) || null : null);
+    const groupDownloadItems = downloadGroup ? groupImageItems(downloadGroup) : [];
     if(outputDownloadAllBtn){
         outputDownloadAllBtn.style.display = groupDownloadItems.length > 1 ? 'flex' : 'none';
         outputDownloadAllBtn.onclick = e => {
             e.stopPropagation();
-            if(currentOutputLightboxOutId) downloadGroupNodeImages(currentOutputLightboxOutId);
+            if(downloadGroup) downloadGroupNodeImages(downloadGroup.id);
         };
     }
     const videoMode = mediaKindForOutputItem(meta && Object.keys(meta).length ? {...meta, url} : url) === 'video';
@@ -18046,6 +18312,8 @@ function closeOutputLightbox(){
     currentOutputMeta = null;
     currentOutputLightboxOutId = '';
     currentOutputLightboxUrl = '';
+    outputLightboxNav = null;
+    syncOutputLightboxNav();
     setupOutputPromptPanel(null);
 }
 function groupSelectedImages(){
@@ -19690,6 +19958,7 @@ window.onload = async () => {
     initOutputCompareEvents();
     initOutputPreviewZoomEvents();
     initOutputMediaToolEvents();
+    initOutputNavEvents();
     initCanvasAgentPanel();
     applyViewport();
     await loadConfig();

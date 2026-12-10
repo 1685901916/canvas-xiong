@@ -163,7 +163,9 @@
         </section>
         <div class="hint editor-only" data-i18n="canvas.hint">拖拽画布或按住滚轮移动，Ctrl 框选多选，拖动选中节点可一起移动。图片/提示词节点右下端口拖线到生成节点。</div>
         <div id="outputLightbox" class="output-lightbox" onclick="closeOutputLightbox()">
-            <div id="outputLightboxShell" class="output-lightbox-shell" onclick="event.stopPropagation()">
+            <button id="outputNavPrev" class="output-nav-btn prev" type="button" title="上一张（← ↑）" aria-label="上一张" hidden><i data-lucide="chevron-left" class="w-6 h-6"></i></button>
+            <button id="outputNavNext" class="output-nav-btn next" type="button" title="下一张（→ ↓）" aria-label="下一张" hidden><i data-lucide="chevron-right" class="w-6 h-6"></i></button>
+            <div id="outputLightboxShell" class="output-lightbox-shell" tabindex="-1" onclick="event.stopPropagation()">
             <div id="outputPreview" class="output-preview">
                 <div id="outputCompareContainer" class="output-compare">
                     <img id="outputCompareResult" alt="result image">
@@ -177,7 +179,10 @@
                 <img id="outputLightboxImg" class="output-single-img" src="" alt="output preview">
                 <video id="outputLightboxVideo" class="output-single-video" src="" controls playsinline disablepictureinpicture controlslist="nodownload noplaybackrate noremoteplayback" style="display:none"></video>
                 <div class="output-preview-bar">
-                    <div id="outputResolution" class="output-resolution">--</div>
+                    <div class="output-preview-info">
+                        <div id="outputNavCounter" class="output-resolution output-nav-counter" hidden></div>
+                        <div id="outputResolution" class="output-resolution">--</div>
+                    </div>
                     <div class="output-preview-actions">
                         <div id="outputVideoCaptureWrap" class="output-action-menu-wrap" style="display:none">
                             <button id="outputVideoCaptureBtn" class="preview-icon-btn" type="button" title="截取视频帧" aria-label="截取视频帧"><i data-lucide="camera" class="w-4 h-4"></i></button>
@@ -250,6 +255,8 @@
         </div>
         <input id="workflowImportInput" type="file" accept=".json,.zip,application/json,application/zip" hidden>
         <div id="imageEditModal" class="image-edit-modal" onclick="closeImageEditor()">
+            <button id="imageEditNavPrev" class="output-nav-btn image-edit-nav-btn prev" type="button" title="上一张（← ↑）" aria-label="上一张" hidden><i data-lucide="chevron-left" class="w-6 h-6"></i></button>
+            <button id="imageEditNavNext" class="output-nav-btn image-edit-nav-btn next" type="button" title="下一张（→ ↓）" aria-label="下一张" hidden><i data-lucide="chevron-right" class="w-6 h-6"></i></button>
             <div class="image-edit-panel" onclick="event.stopPropagation()">
                 <div class="image-edit-head">
                     <div class="image-edit-headline">
@@ -268,6 +275,7 @@
                         <button type="button" data-image-edit-mode="grid"><i data-lucide="grid-3x3" class="w-3.5 h-3.5"></i><span data-i18n="canvas.modeGrid">宫格切分</span></button>
                     </div>
                     <div class="image-edit-head-end">
+                        <span id="imageEditNavCounter" class="image-edit-nav-counter" hidden></span>
                         <button class="preview-icon-btn" type="button" onclick="closeImageEditor()" title="关闭" data-i18n-title="common.close"><i data-lucide="x" class="w-4 h-4"></i></button>
                     </div>
                 </div>
