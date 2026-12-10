@@ -17445,8 +17445,8 @@ function syncOutputLightboxNav(){
             ? (langIsEn() ? `${index + 1} of ${items.length} · ${outputNavScopeLabel(nav.scope)}` : `第 ${index + 1} 张，共 ${items.length} 张（${outputNavScopeLabel(nav.scope)}）`)
             : '';
     }
-    if(outputNavPrev) outputNavPrev.title = langIsEn() ? 'Previous (←)' : '上一张（←）';
-    if(outputNavNext) outputNavNext.title = langIsEn() ? 'Next (→)' : '下一张（→）';
+    if(outputNavPrev) outputNavPrev.title = langIsEn() ? 'Previous (← ↑)' : '上一张（← ↑）';
+    if(outputNavNext) outputNavNext.title = langIsEn() ? 'Next (→ ↓)' : '下一张（→ ↓）';
     // 先把前后两张图片拉进缓存，切过去不用干等
     outputNavPreloads = show ? [-1, 1].map(step => items[(index + step + items.length) % items.length])
         .filter(item => item && item.url !== nav.url && item.kind === 'image')
@@ -17505,11 +17505,11 @@ function syncImageEditorNav(){
     const counter = document.getElementById('imageEditNavCounter');
     if(prev){
         prev.hidden = !state;
-        prev.title = langIsEn() ? 'Previous (←)' : '上一张（←）';
+        prev.title = langIsEn() ? 'Previous (← ↑)' : '上一张（← ↑）';
     }
     if(next){
         next.hidden = !state;
-        next.title = langIsEn() ? 'Next (→)' : '下一张（→）';
+        next.title = langIsEn() ? 'Next (→ ↓)' : '下一张（→ ↓）';
     }
     if(counter){
         counter.hidden = !state;
@@ -17545,18 +17545,24 @@ function initOutputNavEvents(){
         }, 0);
     };
     ['pointerup', 'play', 'pause', 'seeked', 'volumechange'].forEach(type => outputLightboxVideo?.addEventListener(type, keepKeyboardOnLightbox));
-    // 在事件最前面（捕获阶段）接住：看大图时左右键一律是切换，不让视频拿去快进快退。
+    // 在事件最前面（捕获阶段）接住，别的按键处理和视频控件都抢不到：
+    // 看大图、「编辑图片」的预览里，← ↑ 是上一张，→ ↓ 是下一张。
+    const NAV_KEY_STEP = {ArrowLeft:-1, ArrowUp:-1, ArrowRight:1, ArrowDown:1};
     window.addEventListener('keydown', event => {
-        if(!outputLightbox?.classList.contains('open') || event.altKey || event.ctrlKey || event.metaKey) return;
-        if(event.key === ' ' && event.target === shell && outputLightboxVideo?.style.display === 'block'){
+        if(event.altKey || event.ctrlKey || event.metaKey) return;
+        const lightboxOpen = Boolean(outputLightbox?.classList.contains('open'));
+        if(lightboxOpen && event.key === ' ' && event.target === shell && outputLightboxVideo?.style.display === 'block'){
             event.preventDefault();
             if(outputLightboxVideo.paused) outputLightboxVideo.play().catch(() => {});
             else outputLightboxVideo.pause();
             return;
         }
-        if(event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
-        if(isEditableTarget(event.target)) return;
-        if(navigateOutputLightbox(event.key === 'ArrowRight' ? 1 : -1)){
+        const step = NAV_KEY_STEP[event.key];
+        if(!step || isEditableTarget(event.target)) return;
+        // 编辑器只在「预览」里切（navigateImageEditor 自己会判断），裁剪、遮罩、画笔等模式下方向键照旧
+        const moved = lightboxOpen ? navigateOutputLightbox(step)
+            : (document.getElementById('imageEditModal')?.classList.contains('open') ? navigateImageEditor(step) : false);
+        if(moved){
             event.preventDefault();
             event.stopPropagation();
         }
@@ -19830,13 +19836,6 @@ window.addEventListener('keydown', e => {
     if(e.key === 'Shift' && !e.altKey && !isEditableTarget(document.activeElement)) setKnifeMode(true);
     if(e.key === 'Escape' && document.getElementById('imageEditModal').classList.contains('open')) { closeImageEditor(); return; }
     if(e.key === 'Escape' && promptTemplateModal?.classList.contains('open')) { closePromptTemplateModal(); return; }
-    if((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !isEditableTarget(e.target)
-        && document.getElementById('imageEditModal')?.classList.contains('open')
-        && navigateImageEditor(e.key === 'ArrowRight' ? 1 : -1)){
-        e.preventDefault();
-        e.stopPropagation();
-        return;
-    }
     if(outputLightbox.classList.contains('open') && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')){
         if(navigateOutputLightbox(e.key === 'ArrowRight' ? 1 : -1)){
             e.preventDefault();
