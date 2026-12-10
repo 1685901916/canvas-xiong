@@ -932,6 +932,17 @@ body.theme-dark .minimap-arrange-btn:hover { background:rgba(30,41,59,.96); colo
 .output-preview-bar { position:absolute; top:14px; left:14px; right:14px; display:flex; align-items:center; justify-content:space-between; gap:8px; pointer-events:none; }
 .output-resolution { flex:0 1 auto; min-width:0; height:30px; border-radius:999px; padding:0 12px; display:flex; align-items:center; gap:8px; background:rgba(255,255,255,.9); color:#111827; font-size:11px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .output-preview-actions { flex:0 0 auto; display:flex; gap:8px; pointer-events:auto; }
+/* 看大图：左上「第几张 / 共几张」，左右两边切换按钮（放在画面框外面，不挡图） */
+.output-lightbox-shell:focus { outline:none; }
+.output-preview-info { flex:0 1 auto; min-width:0; display:flex; align-items:center; gap:8px; }
+.output-nav-counter { flex:0 0 auto; font-variant-numeric:tabular-nums; }
+.output-nav-counter[hidden] { display:none; }
+.output-nav-btn { position:absolute; top:50%; z-index:2; width:46px; height:46px; margin-top:-23px; padding:0; border-radius:999px; display:flex; align-items:center; justify-content:center; background:rgba(255,255,255,.92); color:#111827; border:1px solid rgba(226,232,240,.9); box-shadow:0 12px 30px rgba(15,23,42,.18); cursor:pointer; transition:background .15s ease, color .15s ease, transform .15s ease; }
+.output-nav-btn.prev { left:16px; }
+.output-nav-btn.next { right:16px; }
+.output-nav-btn:hover { background:#111827; color:#fff; }
+.output-nav-btn:active { transform:scale(.94); }
+.output-nav-btn[hidden] { display:none; }
 .preview-icon-btn { width:34px; height:34px; border-radius:999px; display:flex; align-items:center; justify-content:center; background:rgba(255,255,255,.92); color:#111827; border:1px solid rgba(255,255,255,.5); }
 .preview-icon-btn:hover { background:#111827; color:#fff; }
 .output-action-menu-wrap { position:relative; }
@@ -1027,7 +1038,13 @@ body.theme-dark .error-title { color:#fca5a5; }
 .image-edit-head { display:flex; align-items:center; gap:12px; }
 .image-edit-head > .image-edit-headline { flex:1 1 0; min-width:0; }
 .image-edit-head > .image-edit-mode { flex:0 0 auto; }
-.image-edit-head > .image-edit-head-end { flex:1 1 0; min-width:0; display:flex; justify-content:flex-end; }
+.image-edit-head > .image-edit-head-end { flex:1 1 0; min-width:0; display:flex; justify-content:flex-end; align-items:center; gap:8px; }
+/* 「编辑图片」的预览里也能切上一张 / 下一张：按钮压在图片区左右两边，「第几张 / 共几张」放在关闭按钮左边 */
+.image-edit-nav-btn { z-index:3; }
+.image-edit-nav-btn.prev { left:max(40px, calc(50% - 718px)); }
+.image-edit-nav-btn.next { right:max(40px, calc(50% - 718px)); }
+.image-edit-nav-counter { flex:0 0 auto; height:30px; border-radius:999px; padding:0 12px; display:inline-flex; align-items:center; background:#f1f5f9; color:#111827; font-size:11px; font-weight:700; white-space:nowrap; font-variant-numeric:tabular-nums; }
+.image-edit-nav-counter[hidden] { display:none; }
 .image-edit-title { font-size:13px; font-weight:900; color:#111827; }
 .image-edit-sub { margin-top:3px; color:#94a3b8; font-size:11px; font-weight:600; }
 .image-edit-mode { display:flex; align-items:center; gap:6px; padding:4px; border-radius:14px; background:#f8fafc; border:1px solid #edf2f7; }
@@ -1185,6 +1202,9 @@ body.theme-dark .log-modal { background:rgba(2,6,23,.72); }
 .theme-dark .output-resolution,
 .theme-dark .preview-icon-btn { background:rgba(15,23,42,.82); color:#e5e7eb; border-color:rgba(148,163,184,.28); }
 .theme-dark .preview-icon-btn:hover { background:#e5e7eb; color:#0f172a; }
+.theme-dark .output-nav-btn { background:rgba(15,23,42,.82); color:#e5e7eb; border-color:rgba(148,163,184,.28); box-shadow:0 12px 30px rgba(0,0,0,.4); }
+.theme-dark .output-nav-btn:hover { background:#e5e7eb; color:#0f172a; }
+.theme-dark .image-edit-nav-counter { background:var(--soft); color:var(--text); }
 .theme-dark .output-action-menu { background:rgba(15,23,42,.96); border-color:rgba(148,163,184,.28); box-shadow:0 18px 42px rgba(0,0,0,.4); }
 .theme-dark .output-action-menu button { color:#e5e7eb; }
 .theme-dark .output-action-menu button:hover { background:rgba(148,163,184,.16); color:#fff; }
